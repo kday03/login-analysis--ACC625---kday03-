@@ -137,6 +137,31 @@ def employee_login_counts(emp, log):
     ]
 
 
+def username_failure_rates(emp, log, top_n=15):
+    rates = (log.assign(Failed=log["LoginSuccess"].eq("Failure"))
+                .groupby("UserName")
+                .agg(TotalAttempts=("Failed", "size"), FailedAttempts=("Failed", "sum"))
+                .reset_index())
+    rates["FailureRate"] = rates["FailedAttempts"] / rates["TotalAttempts"]
+    names = emp.assign(EmployeeName=emp["FirstName"] + " " + emp["LastName"])[["UserName", "EmployeeName"]]
+    rates = rates.merge(names, on="UserName", how="left")   # keep every log username
+    rates["IsEmployee"] = rates["EmployeeName"].notna()
+    rates = rates.sort_values(["FailureRate", "TotalAttempts"], ascending=[False, False])
+    rates.to_csv(ROOT / "username_failure_rates.csv", index=False)
+
+    lines = ["## Failure rate by username (top 15)", "",
+             f"- Usernames in the log: {len(rates):,} "
+             f"({(~rates['IsEmployee']).sum()} not in the employee file)",
+             "- Full ranking saved to `username_failure_rates.csv`", "",
+             "| Rank | UserName | Employee? | Total | Failed | Failure rate |",
+             "|---:|---|---|---:|---:|---:|"]
+    for i, r in enumerate(rates.head(top_n).itertuples(), 1):
+        lines.append(f"| {i} | {r.UserName} | {'Yes' if r.IsEmployee else 'No'} | "
+                     f"{r.TotalAttempts:,} | {r.FailedAttempts:,} | {r.FailureRate:.2%} |")
+    lines.append("")
+    return lines
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -147,6 +172,7 @@ def main():
     out += logins_by_day_of_week(log)
     out += avg_attempts_per_active_day(emp, log)
     out += employee_login_counts(emp, log)
+    out += username_failure_rates(emp, log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
