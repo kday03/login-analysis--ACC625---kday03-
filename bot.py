@@ -12,6 +12,10 @@ CHARTS = ROOT / "charts"
 AS_OF = pd.Timestamp("2022-12-01")   # "today" for staleness questions
 HOLIDAYS = {"Memorial Day": "2022-05-30", "Independence Day": "2022-07-04",
             "Labor Day": "2022-09-05", "Thanksgiving": "2022-11-24"}
+EARTH_RADIUS_MI = 3958.8
+PLACEHOLDER_COORDS = (38.0, -97.0)   # generic "United States" geolocation default
+FLAG_MIN_MILES = 100
+FLAG_MIN_MPH = 70
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -392,6 +396,91 @@ def plot_holidays(table):
     return path
 
 
+def haversine_miles(lat1, lon1, lat2, lon2):
+    import numpy as np
+    lat1, lon1, lat2, lon2 = map(np.radians, (lat1, lon1, lat2, lon2))
+    a = (np.sin((lat2 - lat1) / 2) ** 2
+         + np.cos(lat1) * np.cos(lat2) * np.sin((lon2 - lon1) / 2) ** 2)
+    return 2 * EARTH_RADIUS_MI * np.arcsin(np.sqrt(a))
+
+
+def us_login_pairs(log):
+    us = log[log["Country"] == "United States"].copy()
+    us["Timestamp"] = pd.to_datetime(us["Date"].dt.strftime("%Y-%m-%d") + " " + us["LoginTime"])
+    us = us.sort_values(["UserName", "Timestamp", "LogEntry"])
+    prev = us.groupby("UserName")[["LogEntry", "Timestamp", "IPAddress", "State",
+                                   "Latitude", "Longitude"]].shift()
+    pairs = us.join(prev.add_prefix("Prev")).dropna(subset=["PrevLogEntry"])
+    pairs["DistanceMiles"] = haversine_miles(pairs["PrevLatitude"], pairs["PrevLongitude"],
+                                             pairs["Latitude"], pairs["Longitude"])
+    pairs["HoursBetween"] = (pairs["Timestamp"] - pairs["PrevTimestamp"]).dt.total_seconds() / 3600
+    pairs["ImpliedMph"] = pairs["DistanceMiles"] / pairs["HoursBetween"].where(pairs["HoursBetween"] > 0)
+    pairs["SameDay"] = pairs["Timestamp"].dt.date == pairs["PrevTimestamp"].dt.date
+    lat0, lon0 = PLACEHOLDER_COORDS
+    pairs["PlaceholderCoords"] = (((pairs["Latitude"] == lat0) & (pairs["Longitude"] == lon0)) |
+                                  ((pairs["PrevLatitude"] == lat0) & (pairs["PrevLongitude"] == lon0)))
+    return pairs
+
+
+def distance_flags(log):
+    pairs = us_login_pairs(log)
+    moved = pairs[pairs["DistanceMiles"] > FLAG_MIN_MILES]
+    flagged = moved[moved["ImpliedMph"] > FLAG_MIN_MPH]
+
+    out = pd.DataFrame({
+        "UserName": flagged["UserName"],
+        "PrevLogEntry": flagged["PrevLogEntry"].astype(int),
+        "PrevDate": flagged["PrevTimestamp"].dt.strftime("%Y-%m-%d"),
+        "PrevTime": flagged["PrevTimestamp"].dt.strftime("%H:%M:%S"),
+        "PrevIP": flagged["PrevIPAddress"], "PrevState": flagged["PrevState"],
+        "PrevLat": flagged["PrevLatitude"], "PrevLon": flagged["PrevLongitude"],
+        "LogEntry": flagged["LogEntry"],
+        "Date": flagged["Timestamp"].dt.strftime("%Y-%m-%d"),
+        "Time": flagged["Timestamp"].dt.strftime("%H:%M:%S"),
+        "IP": flagged["IPAddress"], "State": flagged["State"],
+        "Lat": flagged["Latitude"], "Lon": flagged["Longitude"],
+        "LoginSuccess": flagged["LoginSuccess"],
+        "DistanceMiles": flagged["DistanceMiles"].round(1),
+        "HoursBetween": flagged["HoursBetween"].round(2),
+        "ImpliedMph": flagged["ImpliedMph"].round(1),
+        "SameDay": flagged["SameDay"],
+        "PlaceholderCoords": flagged["PlaceholderCoords"],
+    })
+    out.to_csv(ROOT / "distance_flags.csv", index=False)
+
+    same_day_moves = (pairs["SameDay"] & (pairs["DistanceMiles"] > 0)).sum()
+    lines = ["## Travel distance between consecutive U.S. logins", "",
+             f"- Expectation: one person cannot cover the distance between two consecutive logins faster "
+             f"than they could travel. Flag a pair when the distance is over {FLAG_MIN_MILES} miles "
+             f"(above location-data noise) AND the implied speed is over {FLAG_MIN_MPH} mph "
+             "(faster than continuous highway driving).",
+             "- Distance: haversine great-circle miles between the two logins' coordinates "
+             f"(Earth radius {EARTH_RADIUS_MI} mi). State labels are not used.",
+             f"- U.S. consecutive pairs examined: {len(pairs):,}",
+             f"- **Pairs flagged: {len(out):,}** ({out['UserName'].nunique()} users); "
+             f"**same day: {out['SameDay'].sum():,}**",
+             f"- Same-day pairs where the location changed at all: {same_day_moves:,}",
+             f"- Fastest implied speed in any pair: {pairs['ImpliedMph'].max():,.1f} mph",
+             "- Flags saved to `distance_flags.csv`", "",
+             "Sensitivity of the count to the speed threshold (distance > "
+             f"{FLAG_MIN_MILES} mi):", "",
+             "| Speed threshold | Pairs | Users | Same day |", "|---:|---:|---:|---:|"]
+    for mph in (60, 70, 100, 500):
+        f = moved[moved["ImpliedMph"] > mph]
+        lines.append(f"| > {mph} mph | {len(f):,} | {f['UserName'].nunique()} | {f['SameDay'].sum():,} |")
+    lines += ["", "| UserName | Flagged pairs | Median miles | Median hours | Max mph |",
+              "|---|---:|---:|---:|---:|"]
+    for u, g in out.groupby("UserName"):
+        lines.append(f"| {u} | {len(g)} | {g['DistanceMiles'].median():,.1f} | "
+                     f"{g['HoursBetween'].median():.2f} | {g['ImpliedMph'].max():.1f} |")
+    lat0, lon0 = PLACEHOLDER_COORDS
+    ph = log[(log["Latitude"] == lat0) & (log["Longitude"] == lon0)]
+    lines += ["", f"- Data note: {len(ph):,} attempts by {ph['UserName'].nunique()} users sit at "
+              f"({lat0}, {lon0}), a generic U.S. geolocation default, so large jumps to or from it "
+              "reflect imprecise location data rather than travel.", ""]
+    return lines
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -408,6 +497,7 @@ def main():
     out += non_employee_logins(emp, log)
     out += missing_log_entries(log)
     out += holiday_summary(log)
+    out += distance_flags(log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
