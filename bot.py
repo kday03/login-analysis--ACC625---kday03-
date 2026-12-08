@@ -343,7 +343,53 @@ def holiday_summary(log):
                          f"({r.TopUserFailed:,} failed), mostly from {r.TopUserTopCountry}. "
                          f"Excluding them: {r.AttemptsExcludingTopUser:,} attempts.")
     lines.append("")
+    chart = plot_holidays(table)
+    lines += [f"![Holiday login attempts vs. baselines]({chart.relative_to(ROOT).as_posix()})", ""]
     return lines
+
+
+def plot_holidays(table):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.ticker import FuncFormatter
+
+    CHARTS.mkdir(exist_ok=True)
+    path = CHARTS / "holiday_logins_vs_baseline.png"
+    x = np.arange(len(table))
+    w = 0.26
+    series = [("Actual (holiday)", table["LoginAttempts"], "#257de0"),
+              ("Same-weekday average (normal working day)", table["SameWeekdayAvg"], "#f47230"),
+              ("Sunday average (closed day)", table["SundayAvg"], "#00b894")]
+
+    fig, ax = plt.subplots(figsize=(9, 5), dpi=150)
+    for i, (label, vals, color) in enumerate(series):
+        ax.bar(x + (i - 1) * w, vals, w * 0.92, color=color, label=label)
+    for xi, r in zip(x, table.itertuples()):
+        ax.text(xi - w, r.LoginAttempts, f"{r.LoginAttempts:,}", ha="center", va="bottom",
+                fontsize=8, color="#191919")
+        if r.TopUserAttempts > r.AttemptsExcludingTopUser:
+            ax.text(xi - w, r.LoginAttempts * 0.5, f"{r.TopUserAttempts:,} by\n{r.TopUser}",
+                    ha="center", va="center", fontsize=7, color="#ffffff", rotation=90)
+
+    ax.set_xticks(x, [f"{r.Holiday}\n{r.Date} ({r.DayOfWeek[:3]})" for r in table.itertuples()])
+    ax.set_ylabel("Login attempts", color="#666666")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_title("Holiday login attempts vs. normal and closed-day baselines",
+                 color="#191919", loc="left")
+    ax.legend(frameon=False, labelcolor="#666666", fontsize=8, loc="upper right")
+    ax.set_ylim(0, max(table["LoginAttempts"].max(), table["SameWeekdayAvg"].max()) * 1.18)
+    ax.grid(axis="y", color="#e7e7e7", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#c2c2c2")
+    ax.tick_params(colors="#666666", length=0)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return path
 
 
 def main():
