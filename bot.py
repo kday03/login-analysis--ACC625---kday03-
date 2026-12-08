@@ -473,12 +473,65 @@ def distance_flags(log):
     for u, g in out.groupby("UserName"):
         lines.append(f"| {u} | {len(g)} | {g['DistanceMiles'].median():,.1f} | "
                      f"{g['HoursBetween'].median():.2f} | {g['ImpliedMph'].max():.1f} |")
+    chart = plot_distance_flags(moved, flagged)
+    lines += ["", f"![Distance vs. time between consecutive U.S. logins]({chart.relative_to(ROOT).as_posix()})"]
     lat0, lon0 = PLACEHOLDER_COORDS
     ph = log[(log["Latitude"] == lat0) & (log["Longitude"] == lon0)]
     lines += ["", f"- Data note: {len(ph):,} attempts by {ph['UserName'].nunique()} users sit at "
               f"({lat0}, {lon0}), a generic U.S. geolocation default, so large jumps to or from it "
               "reflect imprecise location data rather than travel.", ""]
     return lines
+
+
+def plot_distance_flags(moved, flagged):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.ticker import FuncFormatter
+
+    CHARTS.mkdir(exist_ok=True)
+    path = CHARTS / "distance_flags_time_vs_distance.png"
+    others = moved.drop(flagged.index)
+    x_max = moved["HoursBetween"].max() * 1.05
+    y_max = moved["DistanceMiles"].max() * 1.12
+
+    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=150)
+    ax.scatter(others["HoursBetween"], others["DistanceMiles"], s=10, color="#c2c2c2",
+               label=f"Not flagged, moved > {FLAG_MIN_MILES} mi ({len(others):,})", zorder=2)
+    users = ", ".join(sorted(flagged["UserName"].unique()))
+    ax.scatter(flagged["HoursBetween"], flagged["DistanceMiles"], s=36, color="#257de0",
+               edgecolor="#ffffff", linewidth=1, label=f"Flagged ({len(flagged)}): {users}", zorder=3)
+
+    hrs = np.linspace(0, x_max, 100)
+    ax.plot(hrs, FLAG_MIN_MPH * hrs, color="#666666", linestyle="--", linewidth=1, zorder=1)
+    x_lab = y_max / FLAG_MIN_MPH * 0.92
+    ax.text(x_lab, FLAG_MIN_MPH * x_lab, f"  {FLAG_MIN_MPH} mph", color="#666666",
+            fontsize=8, va="bottom")
+    ax.axhline(FLAG_MIN_MILES, color="#666666", linestyle=":", linewidth=1, zorder=1)
+    ax.text(x_max, FLAG_MIN_MILES, f"{FLAG_MIN_MILES} mi ", color="#666666", fontsize=8,
+            ha="right", va="bottom")
+
+    ax.set_xlim(0, x_max)
+    ax.set_ylim(0, y_max)
+    ax.set_xlabel("Hours since previous login", color="#666666")
+    ax.set_ylabel("Distance from previous login (miles)", color="#666666")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_title("Distance vs. time between consecutive U.S. logins "
+                 f"(flag: > {FLAG_MIN_MILES} mi and > {FLAG_MIN_MPH} mph)",
+                 color="#191919", loc="left", fontsize=11)
+    ax.legend(frameon=False, labelcolor="#666666", fontsize=8, loc="center right")
+    ax.grid(color="#e7e7e7", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color("#c2c2c2")
+    ax.tick_params(colors="#666666", length=0)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return path
 
 
 def main():

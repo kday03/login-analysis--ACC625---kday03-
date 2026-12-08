@@ -214,4 +214,6 @@ Sensitivity of the count to the speed threshold (distance > 100 mi):
 |---|---:|---:|---:|---:|
 | MPiddlesden66 | 46 | 1,782.4 | 16.03 | 219.4 |
 
+![Distance vs. time between consecutive U.S. logins](charts/distance_flags_time_vs_distance.png)
+
 - Data note: 20,814 attempts by 12 users sit at (38.0, -97.0), a generic U.S. geolocation default, so large jumps to or from it reflect imprecise location data rather than travel.
