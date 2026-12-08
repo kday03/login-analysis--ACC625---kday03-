@@ -16,6 +16,8 @@ EARTH_RADIUS_MI = 3958.8
 PLACEHOLDER_COORDS = (38.0, -97.0)   # generic "United States" geolocation default
 FLAG_MIN_MILES = 100
 FLAG_MIN_MPH = 70
+EARLY_HOUR = 5    # attempts before 05:00 count as off-hours
+LATE_HOUR = 21    # attempts from 21:00 on count as late evening
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -534,6 +536,98 @@ def plot_distance_flags(moved, flagged):
     return path
 
 
+def time_of_day(log):
+    hours = log["LoginTime"].str[:2].astype(int)
+    hourly = hours.value_counts().reindex(range(24), fill_value=0)
+
+    early = log[hours < EARLY_HOUR]
+    early_days = early[["UserName", "Date"]].drop_duplicates()
+    burst = log.merge(early_days, on=["UserName", "Date"], how="inner")
+    burst_hourly = (burst["LoginTime"].str[:2].astype(int)
+                    .value_counts().reindex(range(24), fill_value=0))
+
+    # each user's late-evening share, overall and month by month
+    staff = log.assign(Late=hours >= LATE_HOUR, Month=log["Date"].dt.to_period("M"),
+                       Failed=log["LoginSuccess"].eq("Failure"))
+    monthly = staff.groupby(["UserName", "Month"])["Late"].mean().groupby("UserName")
+    per_user = staff.groupby("UserName").agg(Attempts=("Late", "size"), LateShare=("Late", "mean"),
+                                             FailureRate=("Failed", "mean"),
+                                             States=("State", "nunique"), IPs=("IPAddress", "nunique"))
+    per_user["MonthlyMin"] = monthly.min()
+    per_user["MonthlyMax"] = monthly.max()
+    per_user = per_user[per_user["Attempts"] >= 100].sort_values("LateShare", ascending=False)
+    median_late = per_user["LateShare"].median()
+
+    lines = ["## Time of day (Part 7: own exploration)", "",
+             f"- Off-hours rule: attempts before {EARLY_HOUR:02d}:00. Late-evening rule: attempts from "
+             f"{LATE_HOUR:02d}:00 on.",
+             f"- Attempts between 00:00 and 03:59: {int(hourly[:4].sum()):,}",
+             f"- Attempts before {EARLY_HOUR:02d}:00: {len(early):,}, by {early['UserName'].nunique()} "
+             f"user(s); successful: {(early['LoginSuccess'] == 'Success').sum():,}", ""]
+    if len(early):
+        lines += ["| UserName | Date | Attempts before 05:00 | First | Last | Countries | Successful |",
+                  "|---|---|---:|---|---|---|---:|"]
+        for (u, d), g in early.groupby(["UserName", "Date"]):
+            lines.append(f"| {u} | {d:%Y-%m-%d} | {len(g):,} | {g['LoginTime'].min()} | "
+                         f"{g['LoginTime'].max()} | {', '.join(sorted(g['Country'].unique()))} | "
+                         f"{(g['LoginSuccess'] == 'Success').sum():,} |")
+        lines.append("")
+    lines += [f"- Late-evening share per user (users with 100+ attempts): median {median_late:.2%}. "
+              "Top five, with their lowest and highest monthly share (a steady share points to a "
+              "regular schedule rather than a change in behavior):", "",
+              "| UserName | Attempts | Late share | Monthly low | Monthly high | Failure rate | States | IPs |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in per_user.head(5).itertuples():
+        lines.append(f"| {r.Index} | {r.Attempts:,} | {r.LateShare:.2%} | {r.MonthlyMin:.2%} | "
+                     f"{r.MonthlyMax:.2%} | {r.FailureRate:.2%} | {r.States} | {r.IPs} |")
+    lines += ["", "| Hour | Attempts |", "|---:|---:|"]
+    lines += [f"| {h:02d}:00 | {n:,} |" for h, n in hourly.items()]
+    chart = plot_time_of_day(hourly, burst_hourly, early_days)
+    lines += ["", f"![Login attempts by hour of day]({chart.relative_to(ROOT).as_posix()})", ""]
+    return lines
+
+
+def plot_time_of_day(hourly, burst_hourly, early_days):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter
+
+    CHARTS.mkdir(exist_ok=True)
+    path = CHARTS / "logins_by_hour_of_day.png"
+    rest = hourly - burst_hourly
+    who = ", ".join(f"{r.UserName} {r.Date:%Y-%m-%d}" for r in early_days.itertuples())
+
+    fig, ax = plt.subplots(figsize=(9, 4.8), dpi=150)
+    ax.bar(hourly.index, rest.values, width=0.7, color="#257de0", label="All other attempts")
+    ax.bar(hourly.index, burst_hourly.values, width=0.7, bottom=rest.values, color="#f47230",
+           edgecolor="#ffffff", linewidth=0.5,
+           label=f"User-days with attempts before {EARLY_HOUR:02d}:00\n({who})")
+    early_total = int(hourly[:EARLY_HOUR].sum())
+    if early_total:
+        h = int(hourly[:EARLY_HOUR].idxmax())
+        ax.annotate(f"{early_total:,} attempts before {EARLY_HOUR:02d}:00,\nall from {who}",
+                    xy=(h, hourly[h]), xytext=(-0.4, hourly.max() * 0.42),
+                    fontsize=8, color="#191919",
+                    arrowprops=dict(arrowstyle="-", color="#666666", linewidth=0.8))
+    ax.set_xticks(range(0, 24, 2), [f"{h:02d}:00" for h in range(0, 24, 2)])
+    ax.set_xlim(-0.6, 23.6)
+    ax.set_ylabel("Login attempts", color="#666666")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    ax.set_title("Login attempts by hour of day", color="#191919", loc="left")
+    ax.legend(frameon=False, labelcolor="#666666", fontsize=8, loc="upper left")
+    ax.grid(axis="y", color="#e7e7e7", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.spines["bottom"].set_color("#c2c2c2")
+    ax.tick_params(colors="#666666", length=0)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return path
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -551,6 +645,7 @@ def main():
     out += missing_log_entries(log)
     out += holiday_summary(log)
     out += distance_flags(log)
+    out += time_of_day(log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 

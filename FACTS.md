@@ -217,3 +217,52 @@ Sensitivity of the count to the speed threshold (distance > 100 mi):
 ![Distance vs. time between consecutive U.S. logins](charts/distance_flags_time_vs_distance.png)
 
 - Data note: 20,814 attempts by 12 users sit at (38.0, -97.0), a generic U.S. geolocation default, so large jumps to or from it reflect imprecise location data rather than travel.
+
+## Time of day (Part 7: own exploration)
+
+- Off-hours rule: attempts before 05:00. Late-evening rule: attempts from 21:00 on.
+- Attempts between 00:00 and 03:59: 0
+- Attempts before 05:00: 2,940, by 1 user(s); successful: 0
+
+| UserName | Date | Attempts before 05:00 | First | Last | Countries | Successful |
+|---|---|---:|---|---|---|---:|
+| EJeanneau51 | 2022-07-04 | 2,940 | 04:11:00 | 04:59:59 | North Korea | 0 |
+
+- Late-evening share per user (users with 100+ attempts): median 1.50%. Top five, with their lowest and highest monthly share (a steady share points to a regular schedule rather than a change in behavior):
+
+| UserName | Attempts | Late share | Monthly low | Monthly high | Failure rate | States | IPs |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| ACoskerry10 | 279 | 46.95% | 44.12% | 50.00% | 8.96% | 1 | 17 |
+| BCraney52 | 438 | 30.14% | 26.23% | 32.14% | 17.35% | 1 | 17 |
+| GGeorgiev18 | 866 | 20.67% | 18.25% | 23.08% | 6.58% | 1 | 17 |
+| WDyter17 | 1,431 | 19.50% | 14.49% | 25.33% | 19.15% | 1 | 17 |
+| THanna86 | 905 | 19.01% | 14.89% | 21.53% | 22.87% | 1 | 17 |
+
+| Hour | Attempts |
+|---:|---:|
+| 00:00 | 0 |
+| 01:00 | 0 |
+| 02:00 | 0 |
+| 03:00 | 0 |
+| 04:00 | 2,940 |
+| 05:00 | 8,952 |
+| 06:00 | 20,291 |
+| 07:00 | 36,821 |
+| 08:00 | 81,873 |
+| 09:00 | 133,146 |
+| 10:00 | 142,254 |
+| 11:00 | 138,513 |
+| 12:00 | 135,018 |
+| 13:00 | 123,052 |
+| 14:00 | 113,405 |
+| 15:00 | 94,800 |
+| 16:00 | 73,685 |
+| 17:00 | 56,685 |
+| 18:00 | 43,054 |
+| 19:00 | 31,464 |
+| 20:00 | 22,597 |
+| 21:00 | 14,894 |
+| 22:00 | 11,030 |
+| 23:00 | 7,706 |
+
+![Login attempts by hour of day](charts/logins_by_hour_of_day.png)
