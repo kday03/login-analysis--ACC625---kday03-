@@ -159,7 +159,45 @@ def username_failure_rates(emp, log, top_n=15):
         lines.append(f"| {i} | {r.UserName} | {'Yes' if r.IsEmployee else 'No'} | "
                      f"{r.TotalAttempts:,} | {r.FailedAttempts:,} | {r.FailureRate:.2%} |")
     lines.append("")
+    chart = plot_failure_rates(rates.head(top_n), rates["FailureRate"].median())
+    lines += [f"![Failure rate by username, top {top_n}]({chart.relative_to(ROOT).as_posix()})", ""]
     return lines
+
+
+def plot_failure_rates(top, median_rate):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+    from matplotlib.ticker import PercentFormatter
+
+    CHARTS.mkdir(exist_ok=True)
+    path = CHARTS / "username_failure_rates_top15.png"
+    top = top.iloc[::-1]   # highest rate at the top
+    colors = ["#257de0" if emp else "#f47230" for emp in top["IsEmployee"]]
+
+    fig, ax = plt.subplots(figsize=(8, 6), dpi=150)
+    ax.barh(top["UserName"], top["FailureRate"], color=colors, height=0.6)
+    ax.axvline(median_rate, color="#666666", linestyle="--", linewidth=1)
+    ax.text(median_rate, len(top) - 0.4, f" Median, all usernames ({median_rate:.2%})",
+            color="#666666", fontsize=8, va="bottom")
+    ax.set_xlim(0, 1)
+    ax.xaxis.set_major_formatter(PercentFormatter(1.0))
+    ax.set_xlabel("Failure rate (failed ÷ total attempts)", color="#666666")
+    ax.set_title("Failure rate by username, top 15", color="#191919", loc="left")
+    ax.legend(handles=[Patch(color="#257de0", label="Employee"),
+                       Patch(color="#f47230", label="Not in employee file")],
+              loc="lower right", frameon=False, labelcolor="#666666")
+    ax.grid(axis="x", color="#e7e7e7", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right", "bottom"):
+        ax.spines[side].set_visible(False)
+    ax.spines["left"].set_color("#c2c2c2")
+    ax.tick_params(colors="#666666", length=0)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+    return path
 
 
 def main():
