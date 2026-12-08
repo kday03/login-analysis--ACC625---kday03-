@@ -114,6 +114,29 @@ def avg_attempts_per_active_day(emp, log):
     ]
 
 
+def employee_login_counts(emp, log):
+    counts = (log.groupby(["UserName", "LoginSuccess"]).size()
+                 .unstack(fill_value=0)
+                 .reindex(columns=["Success", "Failure"], fill_value=0))
+    table = emp.merge(counts, left_on="UserName", right_index=True, how="left")
+    # Employees with no log rows have no matching counts; their true count is 0.
+    table[["Success", "Failure"]] = table[["Success", "Failure"]].fillna(0).astype(int)
+    table["EmployeeName"] = table["FirstName"] + " " + table["LastName"]
+    table = (table.rename(columns={"Success": "SuccessfulLogins", "Failure": "FailedLogins"})
+                  [["UserName", "EmployeeName", "SuccessfulLogins", "FailedLogins"]]
+                  .sort_values(["SuccessfulLogins", "UserName"], ascending=[False, True]))
+    path = ROOT / "employee_logins.csv"
+    table.to_csv(path, index=False)
+    no_activity = ((table["SuccessfulLogins"] == 0) & (table["FailedLogins"] == 0)).sum()
+    return [
+        "## Employee login counts",
+        "",
+        f"- Saved to `{path.name}`: {len(table):,} rows (one per employee)",
+        f"- Employees with no login attempts in the log: {no_activity:,}",
+        "",
+    ]
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -123,6 +146,7 @@ def main():
     out += overall_stats(log)
     out += logins_by_day_of_week(log)
     out += avg_attempts_per_active_day(emp, log)
+    out += employee_login_counts(emp, log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
