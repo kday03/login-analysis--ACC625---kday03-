@@ -266,6 +266,30 @@ def non_employee_logins(emp, log):
     return lines
 
 
+def missing_log_entries(log):
+    ids = log["LogEntry"].sort_values().to_numpy()
+    expected = pd.RangeIndex(ids[0], ids[-1] + 1)
+    missing = expected.difference(ids)
+    pd.DataFrame({"MissingLogEntry": missing}).to_csv(ROOT / "missing_log_entries.csv", index=False)
+
+    gap_starts = (pd.Series(missing).diff() != 1).sum()
+    # date of the last surviving entry before each missing number
+    before = log.set_index("LogEntry")["Date"].sort_index()
+    prev_dates = before.reindex(missing, method="ffill").dt.strftime("%Y-%m-%d")
+    by_date = prev_dates.value_counts().sort_index()
+
+    lines = ["## Missing LogEntry numbers", "",
+             f"- LogEntry range: {ids[0]:,} to {ids[-1]:,} "
+             f"({len(expected):,} expected, {len(ids):,} present)",
+             f"- Missing numbers: {len(missing):,}, in {gap_starts:,} separate gaps",
+             "- Full list saved to `missing_log_entries.csv` (sorted ascending)",
+             "- Gaps before the first or after the last entry cannot be detected.", "",
+             "| Date of the entry before the gap | Missing |", "|---|---:|"]
+    lines += [f"| {d} | {n:,} |" for d, n in by_date.items()]
+    lines.append("")
+    return lines
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -280,6 +304,7 @@ def main():
     out += post_termination_logins(emp, log)
     out += inactive_accounts(emp, log)
     out += non_employee_logins(emp, log)
+    out += missing_log_entries(log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
