@@ -9,6 +9,7 @@ ROOT = Path(__file__).parent
 DATA = ROOT / "data"
 FACTS = ROOT / "FACTS.md"
 CHARTS = ROOT / "charts"
+AS_OF = pd.Timestamp("2022-12-01")   # "today" for staleness questions
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -200,6 +201,71 @@ def plot_failure_rates(top, median_rate):
     return path
 
 
+def employee_names(emp):
+    return emp.assign(EmployeeName=emp["FirstName"] + " " + emp["LastName"])
+
+
+def post_termination_logins(emp, log):
+    joined = log.merge(employee_names(emp), on="UserName", how="inner")
+    after = joined[(joined["Date"] - joined["EndDate"]).dt.days >= 1]   # null EndDate never qualifies
+    out = (after.assign(LoginDate=after["Date"].dt.strftime("%Y-%m-%d"),
+                        EndDate=after["EndDate"].dt.strftime("%Y-%m-%d"))
+                [["LogEntry", "EmployeeName", "EndDate", "LoginDate", "LoginSuccess"]]
+                .sort_values("LogEntry"))
+    out.to_csv(ROOT / "post_termination_logins.csv", index=False)
+    summary = (after.groupby(["UserName", "EmployeeName"])
+                    .agg(EndDate=("EndDate", "first"), First=("Date", "min"), Last=("Date", "max"),
+                         Attempts=("LogEntry", "size"),
+                         Successful=("LoginSuccess", lambda s: (s == "Success").sum()))
+                    .reset_index().sort_values("Attempts", ascending=False))
+    lines = ["## Logins after termination (1+ days after EndDate)", "",
+             f"- Login attempts after termination: {len(out):,}, by {len(summary)} former employees",
+             f"- Of those, successful: {(out['LoginSuccess'] == 'Success').sum():,}",
+             "- Full list saved to `post_termination_logins.csv`", "",
+             "| UserName | EmployeeName | EndDate | First login after | Last login | Attempts | Successful |",
+             "|---|---|---|---|---|---:|---:|"]
+    lines += [f"| {r.UserName} | {r.EmployeeName} | {r.EndDate:%Y-%m-%d} | {r.First:%Y-%m-%d} | "
+              f"{r.Last:%Y-%m-%d} | {r.Attempts:,} | {r.Successful:,} |" for r in summary.itertuples()]
+    lines.append("")
+    return lines
+
+
+def inactive_accounts(emp, log, days=30):
+    current = emp[emp["EndDate"].isna()]
+    last = log.groupby("UserName")["Date"].max().rename("LastLogin")
+    seen = current.merge(last, left_on="UserName", right_index=True, how="inner")
+    seen["TimeToLogin"] = (AS_OF - seen["LastLogin"]).dt.days
+    stale = seen[seen["TimeToLogin"] >= days].sort_values("TimeToLogin", ascending=False)
+    out = stale.assign(LastLoginDate=stale["LastLogin"].dt.strftime("%Y-%m-%d"))[
+        ["UserName", "LastLoginDate", "TimeToLogin"]]
+    out.to_csv(ROOT / "inactive_accounts.csv", index=False)
+    lines = [f"## Inactive accounts ({days}+ days without a login as of {AS_OF:%Y-%m-%d})", "",
+             f"- Current employees (blank EndDate): {len(current):,}; "
+             f"with at least one login: {len(seen):,}; never in the log (not tested): {len(current) - len(seen):,}",
+             f"- Flagged: {len(out)}", "",
+             "| UserName | LastLoginDate | TimeToLogin (days) |", "|---|---|---:|"]
+    lines += [f"| {r.UserName} | {r.LastLoginDate} | {r.TimeToLogin} |" for r in out.itertuples()]
+    lines.append("")
+    return lines
+
+
+def non_employee_logins(emp, log):
+    matched = log.merge(emp[["UserName"]], on="UserName", how="left", indicator=True)
+    unmatched = matched[matched["_merge"] == "left_only"]
+    outcome = unmatched["LoginSuccess"].value_counts()
+    by_country = (unmatched[unmatched["LoginSuccess"] == "Failure"]["Country"]
+                  .value_counts().rename_axis("Country").reset_index(name="FailedAttempts"))
+    by_country.to_csv(ROOT / "non_employee_failures_by_country.csv", index=False)
+    names = ", ".join(sorted(unmatched["UserName"].unique()))
+    lines = ["## Login attempts by usernames not in the employee file", "",
+             f"- Attempts: {len(unmatched):,} (usernames: {names})",
+             f"- Succeeded: {outcome.get('Success', 0):,}; Failed: {outcome.get('Failure', 0):,}", "",
+             "| Country | Failed attempts |", "|---|---:|"]
+    lines += [f"| {r.Country} | {r.FailedAttempts:,} |" for r in by_country.itertuples()]
+    lines.append("")
+    return lines
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -211,6 +277,9 @@ def main():
     out += avg_attempts_per_active_day(emp, log)
     out += employee_login_counts(emp, log)
     out += username_failure_rates(emp, log)
+    out += post_termination_logins(emp, log)
+    out += inactive_accounts(emp, log)
+    out += non_employee_logins(emp, log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
