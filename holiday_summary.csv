@@ -1,0 +1,5 @@
+Holiday,Date,DayOfWeek,LoginAttempts,Successful,Failed,DistinctUsers,FailureRate,SameWeekdayAvg,PctOfSameWeekdayAvg,SaturdayAvg,SundayAvg,TopUser,TopUserAttempts,TopUserFailed,TopUserTopCountry,AttemptsExcludingTopUser
+Memorial Day,2022-05-30,Monday,164,134,30,114,0.1829,8094.82,2.03,1998.4,717.23,JMace47,6,1,United States,158
+Independence Day,2022-07-04,Monday,8533,75,8458,73,0.9912,8094.82,105.41,1998.4,717.23,EJeanneau51,8445,8444,North Korea,88
+Labor Day,2022-09-05,Monday,169,139,30,119,0.1775,8094.82,2.09,1998.4,717.23,SBenito53,5,1,United States,164
+Thanksgiving,2022-11-24,Thursday,180,139,41,124,0.2278,8003.69,2.25,1998.4,717.23,GWhitelock12,5,1,United States,175

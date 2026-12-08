@@ -10,6 +10,8 @@ DATA = ROOT / "data"
 FACTS = ROOT / "FACTS.md"
 CHARTS = ROOT / "charts"
 AS_OF = pd.Timestamp("2022-12-01")   # "today" for staleness questions
+HOLIDAYS = {"Memorial Day": "2022-05-30", "Independence Day": "2022-07-04",
+            "Labor Day": "2022-09-05", "Thanksgiving": "2022-11-24"}
 DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -290,6 +292,60 @@ def missing_log_entries(log):
     return lines
 
 
+def holiday_summary(log):
+    hol_dates = pd.to_datetime(list(HOLIDAYS.values()))
+    daily = log.groupby("Date").size()
+    normal = daily[~daily.index.isin(hol_dates)]
+    dow_avg = normal.groupby(normal.index.day_name()).mean()
+
+    rows = []
+    for name, d in HOLIDAYS.items():
+        d = pd.Timestamp(d)
+        day = log[log["Date"] == d]
+        dow = d.day_name()
+        by_user = day["UserName"].value_counts()
+        top_user = by_user.index[0] if len(by_user) else None
+        top = day[day["UserName"] == top_user]
+        rows.append({
+            "Holiday": name, "Date": d.strftime("%Y-%m-%d"), "DayOfWeek": dow,
+            "LoginAttempts": len(day),
+            "Successful": int((day["LoginSuccess"] == "Success").sum()),
+            "Failed": int((day["LoginSuccess"] == "Failure").sum()),
+            "DistinctUsers": day["UserName"].nunique(),
+            "FailureRate": round((day["LoginSuccess"] == "Failure").mean(), 4) if len(day) else None,
+            "SameWeekdayAvg": round(dow_avg[dow], 2),
+            "PctOfSameWeekdayAvg": round(len(day) / dow_avg[dow] * 100, 2),
+            "SaturdayAvg": round(dow_avg["Saturday"], 2),
+            "SundayAvg": round(dow_avg["Sunday"], 2),
+            "TopUser": top_user,
+            "TopUserAttempts": len(top),
+            "TopUserFailed": int((top["LoginSuccess"] == "Failure").sum()),
+            "TopUserTopCountry": top["Country"].mode().iat[0] if len(top) else None,
+            "AttemptsExcludingTopUser": len(day) - len(top),
+        })
+    table = pd.DataFrame(rows)
+    table.to_csv(ROOT / "holiday_summary.csv", index=False)
+
+    lines = ["## Holidays (company closed)", "",
+             "- Expectation: a closed day should look like a weekend, far below a normal weekday. "
+             f"Non-holiday averages: Monday {dow_avg['Monday']:,.0f}, Thursday {dow_avg['Thursday']:,.0f}, "
+             f"Saturday {dow_avg['Saturday']:,.0f}, Sunday {dow_avg['Sunday']:,.0f} attempts.", "",
+             "| Holiday | Date | Day | Attempts | % of same-weekday avg | Distinct users | Failure rate | Top user (attempts) |",
+             "|---|---|---|---:|---:|---:|---:|---|"]
+    for r in table.itertuples():
+        lines.append(f"| {r.Holiday} | {r.Date} | {r.DayOfWeek} | {r.LoginAttempts:,} | "
+                     f"{r.PctOfSameWeekdayAvg:.2f}% | {r.DistinctUsers} | {r.FailureRate:.2%} | "
+                     f"{r.TopUser} ({r.TopUserAttempts:,}) |")
+    lines += ["", "- Full comparison saved to `holiday_summary.csv`", ""]
+    for r in table.itertuples():
+        if r.TopUserAttempts > r.AttemptsExcludingTopUser:
+            lines.append(f"- {r.Holiday}: {r.TopUser} made {r.TopUserAttempts:,} of {r.LoginAttempts:,} attempts "
+                         f"({r.TopUserFailed:,} failed), mostly from {r.TopUserTopCountry}. "
+                         f"Excluding them: {r.AttemptsExcludingTopUser:,} attempts.")
+    lines.append("")
+    return lines
+
+
 def main():
     emp, log = load_employees(), load_log()
     out = ["# FACTS", "", f"**ACC {COURSE}, {NETID}**", "",
@@ -305,6 +361,7 @@ def main():
     out += inactive_accounts(emp, log)
     out += non_employee_logins(emp, log)
     out += missing_log_entries(log)
+    out += holiday_summary(log)
     FACTS.write_text("\n".join(out))
     print(f"Wrote {FACTS.name}")
 
